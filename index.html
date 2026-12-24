@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>二手机选机工具</title>
+<meta name="description" content="拍机堂选机记录、异常词分级、价格利润计算。记录保存在本机浏览器，可导出同步到 Muse 空间。">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <div>
+      <h1>二手机选机工具</h1>
+      <p class="subtitle">机型清单 · 异常词分级 · 价格判断 · 本地记录</p>
+    </div>
+    <nav class="tabs" aria-label="页面导航">
+      <button class="tab active" data-tab="models">机型</button>
+      <button class="tab" data-tab="terms">异常词</button>
+      <button class="tab" data-tab="calc">挑机计算</button>
+      <button class="tab" data-tab="records">记录 <span id="recordCount" class="badge">0</span></button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="notice">
+    <strong>先说清：</strong>这个网站是静态页，记录只保存在你当前浏览器里，不会自动同步到 Muse 空间。
+    要同步时，在「记录」页导出同步 JSON 或复制同步文本，发给助手导入空间。不要把账号、令牌写进这个网站的代码里。
+  </section>
+
+  <!-- 机型清单 -->
+  <section id="tab-models" class="panel active">
+    <div class="toolbar">
+      <input id="modelSearch" type="search" placeholder="搜机型，如 iPhone 13、小米14">
+      <div class="chip-row" id="tierChips">
+        <button class="chip active" data-tier="全部">全部</button>
+        <button class="chip" data-tier="低端">低端</button>
+        <button class="chip" data-tier="中端">中端</button>
+        <button class="chip" data-tier="高端">高端</button>
+        <button class="chip" data-tier="核心">★ 核心12</button>
+      </div>
+    </div>
+    <p class="hint">价格区间只是档位参考（2026-12-24 清单），不是实时行情。低端只代卖/观察，中端未来主攻，高端只认识不碰。</p>
+    <div id="modelGrid" class="grid"></div>
+  </section>
+
+  <!-- 异常词 -->
+  <section id="tab-terms" class="panel">
+    <div class="toolbar">
+      <input id="termSearch" type="search" placeholder="搜异常词，如 显示老化、不读卡、溢胶">
+      <div class="chip-row" id="levelChips">
+        <button class="chip active" data-level="全部">全部</button>
+        <button class="chip lv-eat" data-level="eat">相对容易得吃</button>
+        <button class="chip lv-gamble" data-level="gamble">高手赌词</button>
+        <button class="chip lv-caution" data-level="caution">看价格谨慎</button>
+        <button class="chip lv-bomb" data-level="bomb">容易被炸</button>
+      </div>
+    </div>
+    <p class="hint">“得吃”= 异常被放大或可低成本处理、且买入折扣足够；“被炸”= 维修贵、暗病不确定、转卖折价大。网上赌机说法不保证赚钱，新手本金少时赌词只观察。</p>
+    <div id="termList" class="term-list"></div>
+    <h2 class="section-title">三位等级速读</h2>
+    <div id="gradeGuide" class="grid"></div>
+  </section>
+
+  <!-- 挑机计算 -->
+  <section id="tab-calc" class="panel">
+    <div class="calc-layout">
+      <form id="calcForm" class="card form-card" autocomplete="off">
+        <h2>候选机录入 + 价格判断</h2>
+        <label>品牌型号
+          <input id="fModel" list="modelOptions" placeholder="如 iPhone 13">
+          <datalist id="modelOptions"></datalist>
+        </label>
+        <div class="form-row">
+          <label>容量<input id="fCapacity" placeholder="128GB"></label>
+          <label>版本<input id="fVersion" placeholder="国行/港版/美版"></label>
+        </div>
+        <div class="form-row">
+          <label>颜色<input id="fColor" placeholder="黑/白"></label>
+          <label>电池健康%<input id="fBattery" type="number" min="0" max="100" placeholder="88"></label>
+        </div>
+        <div class="form-row">
+          <label>三位等级<input id="fGrade" placeholder="如 BAA"></label>
+          <label>商品编号/链接<input id="fListing" placeholder="截图里有才填"></label>
+        </div>
+
+        <fieldset>
+          <legend>截图预览（只在本机预览，不上传、不保存原图）</legend>
+          <input id="shotInput" type="file" accept="image/*" multiple>
+          <div id="shotPreview" class="shot-preview"></div>
+          <p class="hint">对照截图，在下面手动勾选异常项。这个静态站没有识图功能，不会假装自动识别。</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>异常项（勾选截图里出现的）</legend>
+          <div id="abnormalChecks" class="checks"></div>
+          <label>其他异常/备注<input id="fNote" placeholder="截图未显示的字段写待补"></label>
+        </fieldset>
+
+        <fieldset>
+          <legend>价格（元）</legend>
+          <div class="form-row">
+            <label>拍机堂当前价<input id="fBuyPrice" type="number" min="0" step="0.01" placeholder="2000"></label>
+            <label>平台费<input id="fPlatformFee" type="number" min="0" step="0.01" value="0"></label>
+          </div>
+          <div class="form-row">
+            <label>买入运费<input id="fBuyShipping" type="number" min="0" step="0.01" value="15"></label>
+            <label>其他到手成本<input id="fOtherCost" type="number" min="0" step="0.01" value="0"></label>
+          </div>
+          <div class="form-row">
+            <label>闲鱼预计成交价（手动核对）<input id="fSellPrice" type="number" min="0" step="0.01" placeholder="2300"></label>
+            <label>闲鱼服务费率%<input id="fFeeRate" type="number" min="0" step="0.1" value="1.6"></label>
+          </div>
+          <div class="form-row">
+            <label>发货运费<input id="fShipFee" type="number" min="0" step="0.01" value="15"></label>
+            <label>配件/维修预留<input id="fReserveRepair" type="number" min="0" step="0.01" value="20"></label>
+          </div>
+          <div class="form-row">
+            <label>售后/退货预留<input id="fReserveAfter" type="number" min="0" step="0.01" value="100"></label>
+            <label>目标净利<input id="fTargetProfit" type="number" min="0" step="0.01" value="200"></label>
+          </div>
+          <p class="hint">闲鱼比价方法：至少看5台同型号、同容量、同版本、相近电池和成色；优先已成交价，只有挂价时保守估；去掉异常低价和高价。电池、容量、维修、颜色不同不能直接比。</p>
+        </fieldset>
+
+        <div class="btn-row">
+          <button type="button" id="saveRecordBtn" class="primary">保存到本地记录</button>
+          <button type="button" id="resetFormBtn">清空表单</button>
+        </div>
+      </form>
+
+      <aside class="card result-card" aria-live="polite">
+        <h2>判断结果</h2>
+        <div id="verdict" class="verdict verdict-idle">填入拍机堂价和闲鱼预计成交价后自动计算</div>
+        <dl class="result-list">
+          <div><dt>到手总成本</dt><dd id="rLanded">—</dd></div>
+          <div><dt>闲鱼服务费</dt><dd id="rFee">—</dd></div>
+          <div><dt>预计净利</dt><dd id="rProfit">—</dd></div>
+          <div><dt>净利率</dt><dd id="rMargin">—</dd></div>
+          <div><dt>最高可拍价</dt><dd id="rMaxBid">—</dd></div>
+          <div><dt>当前价 vs 最高价</dt><dd id="rDiff">—</dd></div>
+          <div><dt>异常风险</dt><dd id="rRisk">未勾选</dd></div>
+        </dl>
+        <p class="hint">算例：拍机堂2000、平台费30、买入运费15、闲鱼成交2300、费率1.6%、发货15、配件20、售后预留100、目标净利200 → 预计净利83.20元，最高可拍价1883.20元，结论利润太薄。差价300不等于赚300。</p>
+        <p class="hint">本金不足3000元、没开会员时只观察和代卖，不出价、不开会员。异常风险高时，即使账面利润够也降级。</p>
+      </aside>
+    </div>
+  </section>
+
+  <!-- 记录 -->
+  <section id="tab-records" class="panel">
+    <div class="toolbar wrap-toolbar">
+      <input id="recordSearch" type="search" placeholder="搜记录：型号、异常、结论">
+      <div class="btn-row">
+        <button id="exportBtn" class="primary">导出同步 JSON</button>
+        <button id="copySyncBtn">复制同步文本</button>
+        <label class="file-btn">导入 JSON<input id="importInput" type="file" accept="application/json,.json" hidden></label>
+        <button id="clearRecordsBtn" class="danger">清空本地记录</button>
+      </div>
+    </div>
+    <p class="hint">记录保存在当前浏览器 localStorage。换手机/换浏览器不会自动带过去；同步回 Muse 空间时，把导出的 JSON 文件或复制的同步文本发给助手。</p>
+    <div id="recordList" class="record-list"></div>
+  </section>
+</main>
+
+<footer class="wrap footer">
+  <p>静态站 · 无外部 CDN · 无图片外链 · 不收集账号信息。平台词条和规则可能随 App 版本变化，最终以拍机堂详情页和平台规则为准。</p>
+</footer>
+
+<div id="toast" class="toast" role="status"></div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
