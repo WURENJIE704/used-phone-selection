@@ -1,5 +1,5 @@
-// 二手机选机静态站数据（精简版，来源：Muse 二手机选机空间 2026-12-24 机型清单）
-// 注意：价格区间只是档位参考，不是实时行情；闲鱼预计成交价请手动核对后填写。
+// 二手机选机静态站数据（精简版，来源：Muse 二手机选机空间 2026-12-24 机型清单，共40个：低端20、中端11、高端9，核心12）
+// 注意：价格区间只是档位参考，不是实时行情，随容量、电池和成色浮动；闲鱼预计成交价请手动核对后填写。新增百元机只代卖/观察，不囤货。
 window.PHONE_MODELS = [
   { name: "红米K70", tier: "低端", core: true, priceRef: "500—1200元档", config: "12+256GB 优先，黑/白", advice: "只代卖 / 观察，不囤货", why: "性能还够用，千元档走量快", risk: "查电池衰减、屏幕烧屏、拆修痕迹" },
   { name: "一加Ace 3", tier: "低端", core: true, priceRef: "500—1200元档", config: "12+256GB 优先，黑/白", advice: "只代卖 / 观察，不囤货", why: "性能向机型，游戏用户认", risk: "曲面屏维修贵，查屏幕、边框磕碰、电池" },
@@ -9,6 +9,18 @@ window.PHONE_MODELS = [
   { name: "iPhone XS", tier: "低端", core: false, priceRef: "600—1000元附近", config: "256GB 优先，电池85%以上", advice: "只代卖 / 观察，不囤货", why: "苹果小屏，备用机有人接", risk: "太老，电池屏幕维修率高，Face ID 实测" },
   { name: "iPhone 11", tier: "低端", core: true, priceRef: "500—1200元档", config: "128GB 优先，电池85%以上，黑/白", advice: "只代卖 / 观察，不囤货", why: "学生、备用机、长辈机都认，流通量大", risk: "容量太小、电池太差别碰；查原彩与维修" },
   { name: "iPhone SE 3", tier: "低端", core: false, priceRef: "500—1200元档", config: "128GB 优先，电池85%以上", advice: "只代卖 / 观察，不囤货", why: "小屏加指纹，特定用户群稳定", risk: "续航弱，电池健康低直接放弃" },
+  { name: "iPhone XR", tier: "低端", core: false, priceRef: "约400—700元", config: "128GB优先，电池85%以上，黑/白", advice: "百元机只代卖/观察，不囤货", why: "苹果备用机和学生机仍有受众，价格低、认知度高", risk: "机龄大、4G；严查电池、Face ID、原彩、拆修和ID锁" },
+  { name: "iPhone SE 2", tier: "低端", core: false, priceRef: "约300—450元", config: "128GB优先，电池85%以上", advice: "百元机只代卖/观察，不囤货", why: "小屏加指纹，适合备用机和长辈机", risk: "机龄大、续航弱；严查电池、指纹、屏幕拆修和ID锁" },
+  { name: "小米10", tier: "低端", core: false, priceRef: "约500—600元", config: "8+256GB或12+256GB，黑/白", advice: "百元机只代卖/观察，不囤货", why: "老旗舰配置均衡，百元档仍有性能和拍照卖点", risk: "严查电池衰减、曲面屏、主板维修和账号锁" },
+  { name: "荣耀V30 Pro", tier: "低端", core: false, priceRef: "约400—550元", config: "8+256GB优先", advice: "百元机只代卖/观察，不囤货", why: "老旗舰性能够用，价格低，备用机和长辈机可接", risk: "严查电池、屏幕、拆修、系统应用兼容和账号锁" },
+  { name: "红米K40", tier: "低端", core: false, priceRef: "约400—600元", config: "8+256GB或12+256GB，黑/白", advice: "百元机只代卖/观察，不囤货", why: "直屏性能机，学生和备用机用户认", risk: "严查电池衰减、屏幕烧屏、拆修和小米账号锁" },
+  { name: "iQOO Z5", tier: "低端", core: false, priceRef: "约500—600元", config: "8+256GB或12+256GB", advice: "百元机只代卖/观察，不囤货", why: "续航和性能均衡，适合学生机与备用机", risk: "严查电池、LCD屏幕老化、充电口、拆修和账号锁" },
+  { name: "红米Note 13 Pro", tier: "低端", core: false, priceRef: "约600—700元", config: "8+256GB或12+256GB，黑/白", advice: "百元机只代卖/观察，不囤货", why: "机型较新、拍照和屏幕有卖点，百元档接受度较好", risk: "严查屏幕、电池、镜头、拆修和小米账号锁" },
+  { name: "红米K60", tier: "低端", core: false, priceRef: "约700—800元", config: "12+256GB或16+512GB，黑/白", advice: "百元机只代卖/观察，不囤货", why: "性能、屏幕和快充齐全，游戏与日常用户都可接", risk: "严查电池损耗、发热、屏幕烧屏、拆修和账号锁" },
+  { name: "红米K50至尊版", tier: "低端", core: false, priceRef: "约700—800元", config: "12+256GB或12+512GB", advice: "百元机只代卖/观察，不囤货", why: "性能和快充强，百元档游戏用户有明确需求", risk: "严查发热、电池衰减、屏幕、主板维修和账号锁" },
+  { name: "红米Note 12 Turbo", tier: "低端", core: false, priceRef: "约700—900元", config: "12+256GB或12+512GB，黑/白", advice: "百元机只代卖/观察，不囤货", why: "性能、续航和直屏均衡，学生与游戏备用机受众稳定", risk: "严查电池、屏幕烧屏、边框磕碰、拆修和账号锁" },
+  { name: "荣耀90 GT", tier: "低端", core: false, priceRef: "约900—1000元", config: "12+256GB或16+512GB", advice: "百元机只代卖/观察，不囤货", why: "性能和护眼屏有卖点，接近千元档仍有游戏用户接盘", risk: "严查电池损耗、屏幕、发热、拆修和荣耀账号锁" },
+  { name: "小米13 Pro", tier: "低端", core: false, priceRef: "约900—1000元", config: "12+256GB或12+512GB，黑/白", advice: "百元机只代卖/观察，不囤货", why: "老旗舰拍照和性能仍强，降到百元档后关注度较高", risk: "曲面屏维修贵；严查电池、镜头起雾、屏幕、拆修和账号锁" },
   { name: "iPhone 13", tier: "中端", core: true, priceRef: "1200—3000元档", config: "128GB 好流通，256GB 更好卖；电池85%以上", advice: "未来主攻，先记录练判断（核心第一优先）", why: "二手单品走量最快，价格透明", risk: "同行都盯着，差价可能很薄；查屏幕、电池、维修" },
   { name: "iPhone 14", tier: "中端", core: true, priceRef: "1200—3000元档", config: "128/256GB，电池85%以上，黑/白", advice: "未来主攻，先记录练判断", why: "比13新一档，买家接受度高", risk: "查原彩、Face ID、电池循环与维修史" },
   { name: "iPhone 15", tier: "中端", core: false, priceRef: "1200—3000元档", config: "128/256GB，电池88%以上", advice: "未来主攻，先记录练判断", why: "灵动岛加 C 口，买家愿意加钱", risk: "压钱更多，查边框掉漆与屏幕划痕" },
