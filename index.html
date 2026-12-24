@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>二手机选机工具</title>
-<meta name="description" content="拍机堂选机记录、异常词分级、价格利润计算。配置专用令牌后，记录写入私有 GitHub 数据仓库，再由助手定时导入 Muse 空间。">
+<meta name="description" content="拍机堂选机记录、异常词分级、价格利润计算。配置专用令牌后，记录可与私有 GitHub 数据仓库双向同步，并由助手定时导入 Muse 空间。">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -25,7 +25,7 @@
 
 <main class="wrap">
   <section class="notice">
-    <strong>同步方式：</strong>记录会先保存在当前浏览器。配置专用令牌后，保存时还会写入你的私有 GitHub 数据仓库，助手再定时读取并去重导入 Muse 空间；这不是保存后立刻写入空间。令牌只保存在当前浏览器，不要写进公开网站代码，也不要发到聊天里。未配置令牌时，仍可导出同步 JSON 作为备用。
+    <strong>同步方式：</strong>记录会先保存在当前浏览器。配置专用令牌后，保存时会写入你的私有 GitHub 数据仓库；在另一台设备填入同一令牌并打开「记录」页，或点「从私有仓库同步」，即可把已有记录拉取到当前设备。助手还会定时读取私有仓库并去重导入 Muse 空间；这不是保存后立刻写入空间。令牌只保存在当前浏览器，不要写进公开网站代码，也不要发到聊天里。未配置令牌时，仍可导出同步 JSON 作为备用。
   </section>
 
   <!-- 机型清单 -->
@@ -154,7 +154,7 @@
   <section id="tab-records" class="panel">
     <div class="card sync-card">
       <h2>同步设置</h2>
-      <p class="hint">公开网站只放代码；选机记录写入私有数据仓库。令牌只保存在当前浏览器 localStorage，页面不会回显完整令牌。换设备时需要重新填写。</p>
+      <p class="hint">公开网站只放代码；选机记录保存在私有数据仓库。令牌只保存在当前浏览器 localStorage，页面不会回显完整令牌。换设备时重新填写同一令牌，保存设置、测试连接或打开本页后会自动拉取已有记录，也可以手动点「从私有仓库同步」。</p>
       <div class="form-row sync-row">
         <label>私有仓库 owner<input id="syncOwner" value="WURENJIE704" autocomplete="off"></label>
         <label>私有仓库 repo<input id="syncRepo" value="used-phone-selection-data" autocomplete="off"></label>
@@ -167,6 +167,7 @@
       <div class="btn-row">
         <button type="button" id="saveSyncSettingsBtn" class="primary">保存设置</button>
         <button type="button" id="testSyncBtn">测试连接</button>
+        <button type="button" id="pullSyncBtn">从私有仓库同步</button>
         <button type="button" id="syncPendingBtn">立即同步待同步记录</button>
         <button type="button" id="clearTokenBtn" class="danger">清除令牌</button>
       </div>
@@ -180,7 +181,7 @@
         <button id="clearRecordsBtn" class="danger">清空本地记录</button>
       </div>
     </div>
-    <p class="hint">记录先保存在当前浏览器；配置令牌后自动写入私有仓库 records/inbox/，助手定时去重导入 Muse 空间。删除本地记录不会自动删除私有仓库文件。导出 JSON 仍可作为备用，导出内容不包含令牌。</p>
+    <p class="hint">记录先保存在当前浏览器；配置令牌后保存会写入私有仓库 records/inbox/，打开本页或点「从私有仓库同步」会把私有仓库记录合并到当前设备。合并按记录 ID 去重，冲突以更新时间较新者为准，本地未同步记录会保留。删除本地记录不会自动删除私有仓库文件，下次拉取可能重新出现。导出 JSON 仍可作为备用，导出内容不包含令牌。</p>
     <div id="recordList" class="record-list"></div>
   </section>
 </main>

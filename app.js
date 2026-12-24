@@ -49,6 +49,9 @@
       document.querySelectorAll(".panel").forEach(function (p) { p.classList.remove("active"); });
       $("tab-" + tab.dataset.tab).classList.add("active");
       window.scrollTo({ top: 0, behavior: "smooth" });
+      if (tab.dataset.tab === "records") {
+        pullRecordsFromPrivateRepository({ quietIfUnconfigured: true });
+      }
     });
   });
   function gotoTab(name) {
@@ -341,7 +344,7 @@
     if (message) {
       setSyncStatus(message, kind);
     } else if (settings.token) {
-      setSyncStatus("已配置令牌（已隐藏）。保存记录时将写入 " + settings.owner + "/" + settings.repo + " 的 records/inbox/。", "ok");
+      setSyncStatus("已配置令牌（已隐藏）。保存记录时会写入 " + settings.owner + "/" + settings.repo + " 的 records/inbox/；打开记录页或点「从私有仓库同步」可拉取其他设备已保存的记录。", "ok");
     } else {
       setSyncStatus("未配置令牌：记录只保存在当前浏览器，可导出 JSON 备用。", "warn");
     }
@@ -354,6 +357,12 @@
       binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
     }
     return btoa(binary);
+  }
+  function base64ToUtf8(base64) {
+    var binary = atob(String(base64 || "").replace(/\s/g, ""));
+    var bytes = new Uint8Array(binary.length);
+    for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   }
   function safeRecordFileId(id) {
     var safe = String(id || "").replace(/[^A-Za-z0-9._-]/g, "-").replace(/^\.+/, "").slice(0, 120);
@@ -644,6 +653,178 @@
       renderRecords();
     });
   }
+  var pullInProgress = false;
+  var lastPullAt = 0;
+  function recordTimestamp(record) {
+    var value = record && (record.updatedAt || record.createdAt || record.date);
+    var time = value ? Date.parse(value) : NaN;
+    return isNaN(time) ? 0 : time;
+  }
+  function normalizeRemoteRecord(payload, path) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+    var raw = payload.record && typeof payload.record === "object" && !Array.isArray(payload.record)
+      ? payload.record : payload;
+    var record = stripSecrets(raw);
+    var id = String(payload.recordId || record.id || "").trim();
+    if (!id) return null;
+    record.id = id;
+    if (!record.createdAt && payload.createdAt) record.createdAt = payload.createdAt;
+    if (!record.updatedAt && payload.updatedAt) record.updatedAt = payload.updatedAt;
+    if ((!record.screenshotPaths || !record.screenshotPaths.length) &&
+        Array.isArray(payload.screenshotPaths)) {
+      record.screenshotPaths = payload.screenshotPaths.slice();
+    }
+    if (!record.recognitionStatus && payload.recognitionStatus) {
+      record.recognitionStatus = payload.recognitionStatus;
+    }
+    record.syncStatus = "synced";
+    record.syncError = "";
+    record.syncedAt = new Date().toISOString();
+    record.syncPath = path;
+    return record;
+  }
+  function mergeRemoteRecords(remoteRecords) {
+    var records = loadRecords();
+    var indexById = {};
+    records.forEach(function (record, index) {
+      if (record && record.id) indexById[record.id] = index;
+    });
+    var summary = { added: 0, updated: 0, skipped: 0, keptLocalPending: 0 };
+    remoteRecords.forEach(function (remote) {
+      if (!remote || !remote.id) {
+        summary.skipped++;
+        return;
+      }
+      if (!Object.prototype.hasOwnProperty.call(indexById, remote.id)) {
+        indexById[remote.id] = records.length;
+        records.push(remote);
+        summary.added++;
+        return;
+      }
+      var index = indexById[remote.id];
+      var local = records[index];
+      var localIsUnsynced = local.syncStatus && local.syncStatus !== "synced";
+      if (localIsUnsynced) {
+        summary.keptLocalPending++;
+        summary.skipped++;
+        return;
+      }
+      if (recordTimestamp(remote) > recordTimestamp(local)) {
+        records[index] = remote;
+        summary.updated++;
+      } else {
+        if (!local.syncPath) local.syncPath = remote.syncPath;
+        local.syncStatus = "synced";
+        local.syncError = "";
+        summary.skipped++;
+      }
+    });
+    records.sort(function (a, b) {
+      return recordTimestamp(b) - recordTimestamp(a);
+    });
+    saveRecords(records);
+    renderRecords();
+    return summary;
+  }
+  function pullRecordsFromPrivateRepository(options) {
+    options = options || {};
+    var settings = options.settings || loadSyncSettings();
+    if (!settings.token) {
+      if (!options.quietIfUnconfigured) {
+        setSyncStatus("未配置令牌，无法从私有仓库拉取。请先填写令牌并保存设置。", "warn");
+        toast("先配置令牌再同步");
+      }
+      return Promise.resolve({ ok: false, skipped: true, reason: "未配置令牌" });
+    }
+    if (pullInProgress) {
+      return Promise.resolve({ ok: false, skipped: true, reason: "正在同步" });
+    }
+    if (!options.force && Date.now() - lastPullAt < 15000) {
+      return Promise.resolve({ ok: false, skipped: true, reason: "刚刚同步过" });
+    }
+    pullInProgress = true;
+    lastPullAt = Date.now();
+    var pullButton = $("pullSyncBtn");
+    if (pullButton) pullButton.disabled = true;
+    setSyncStatus((options.statusPrefix ? options.statusPrefix + " " : "") +
+      "正在从私有仓库拉取记录…");
+
+    var check = options.alreadyCheckedPrivate
+      ? Promise.resolve() : checkPrivateRepository(settings);
+    return check.then(function () {
+      var apiPath = repoApiPath(settings) + "/contents/records/inbox" +
+        "?ref=" + encodeURIComponent(settings.branch);
+      return githubRequest(settings, apiPath);
+    }).then(function (result) {
+      if (result.status === 404) {
+        setSyncStatus((options.statusPrefix ? options.statusPrefix + " " : "") +
+          "私有仓库里还没有 records/inbox/ 目录，暂时没有可拉取的记录。先在任一设备保存一条记录并同步。", "warn");
+        return { ok: true, added: 0, updated: 0, skipped: 0, failed: 0, missingDirectory: true };
+      }
+      if (!result.ok) throw new Error(githubErrorMessage(result.status, result.data));
+      if (!Array.isArray(result.data)) {
+        throw new Error("私有仓库 records/inbox 不是目录，请检查仓库结构");
+      }
+      var files = result.data.filter(function (item) {
+        return item && item.type === "file" && /\.json$/i.test(item.name || item.path || "");
+      });
+      if (!files.length) {
+        setSyncStatus((options.statusPrefix ? options.statusPrefix + " " : "") +
+          "私有仓库 records/inbox/ 里还没有记录文件。", "warn");
+        return { ok: true, added: 0, updated: 0, skipped: 0, failed: 0 };
+      }
+      var remoteRecords = [];
+      var failed = 0;
+      var chain = Promise.resolve();
+      files.forEach(function (file) {
+        chain = chain.then(function () {
+          var path = file.path || ("records/inbox/" + file.name);
+          var apiPath = repoApiPath(settings) + "/contents/" +
+            path.split("/").map(encodeURIComponent).join("/") +
+            "?ref=" + encodeURIComponent(settings.branch);
+          return githubRequest(settings, apiPath).then(function (fileResult) {
+            if (!fileResult.ok) throw new Error(githubErrorMessage(fileResult.status, fileResult.data));
+            if (!fileResult.data || fileResult.data.type !== "file" || !fileResult.data.content) {
+              throw new Error("文件内容为空或格式不对");
+            }
+            var payload = JSON.parse(base64ToUtf8(fileResult.data.content));
+            var record = normalizeRemoteRecord(payload, path);
+            if (!record) throw new Error("记录缺少 recordId");
+            remoteRecords.push(record);
+          }).catch(function () {
+            failed++;
+          });
+        });
+      });
+      return chain.then(function () {
+        var summary = mergeRemoteRecords(remoteRecords);
+        summary.ok = true;
+        summary.failed = failed;
+        var message = (options.statusPrefix ? options.statusPrefix + " " : "") +
+          "从私有仓库同步完成：新增 " + summary.added + " 条，更新 " + summary.updated +
+          " 条，跳过 " + summary.skipped + " 条";
+        if (summary.keptLocalPending) {
+          message += "，保留本地未同步 " + summary.keptLocalPending + " 条";
+        }
+        if (failed) {
+          message += "，有 " + failed + " 个文件读取失败或 JSON 损坏，已跳过";
+        }
+        message += "。";
+        setSyncStatus(message, failed ? "warn" : "ok");
+        if (!options.quietToast) toast("已从私有仓库同步记录");
+        return summary;
+      });
+    }).catch(function (err) {
+      var message = err && err.message ? err.message : "从私有仓库拉取失败，请稍后重试";
+      setSyncStatus("从私有仓库同步失败：" + message + "。本地记录已保留。", "error");
+      if (!options.quietToast) toast("从私有仓库同步失败，本地记录已保留");
+      return { ok: false, reason: message };
+    }).then(function (result) {
+      pullInProgress = false;
+      if (pullButton) pullButton.disabled = false;
+      return result;
+    });
+  }
   function syncBadge(record) {
     var settings = loadSyncSettings();
     var status = record.syncStatus || (settings.token ? "pending" : "unconfigured");
@@ -771,7 +952,7 @@
         (r.listing ? " · " + esc(r.listing) : "") + "</p>" +
         '<div class="btn-row"><button type="button" class="delete-record danger" data-id="' + esc(r.id) + '">删除这条</button></div>' +
         "</article>";
-    }).join("") : '<div class="empty">还没有本地记录。去「挑机计算」填一台候选机保存，或导入之前导出的 JSON。</div>';
+    }).join("") : '<div class="empty">当前设备还没有记录。配置令牌后点「从私有仓库同步」拉取其他设备已保存的记录，或去「挑机计算」填一台候选机保存。</div>';
     document.querySelectorAll(".delete-record").forEach(function (btn) {
       btn.addEventListener("click", function () {
         if (!confirm("确定删除这条本地记录？私有仓库里已同步的文件不会自动删除。")) return;
@@ -875,10 +1056,17 @@
     var settings = settingsFromForm(true);
     saveSyncSettings(settings);
     refreshSyncSettingsUI(settings.token
-      ? "同步设置已保存，令牌已隐藏。建议点「测试连接」确认仓库为 private。"
+      ? "同步设置已保存，令牌已隐藏。正在确认私有仓库并拉取已有记录…"
       : "同步设置已保存，但还没有令牌。", settings.token ? "ok" : "warn");
     renderRecords();
     toast("同步设置已保存");
+    if (settings.token) {
+      pullRecordsFromPrivateRepository({
+        settings: settings,
+        force: true,
+        statusPrefix: "同步设置已保存。"
+      });
+    }
   });
   $("testSyncBtn").addEventListener("click", function () {
     var settings = settingsFromForm(true);
@@ -889,11 +1077,24 @@
     setSyncStatus("正在测试私有仓库连接…");
     checkPrivateRepository(settings).then(function (repo) {
       saveSyncSettings(settings);
-      refreshSyncSettingsUI("连接成功：" + settings.owner + "/" + settings.repo + " 是 private，分支 " + settings.branch + " 可用。", "ok");
+      refreshSyncSettingsUI("连接成功：" + settings.owner + "/" + settings.repo + " 是 private，分支 " + settings.branch + " 可用。正在拉取已有记录…", "ok");
       renderRecords();
+      return pullRecordsFromPrivateRepository({
+        settings: settings,
+        force: true,
+        alreadyCheckedPrivate: true,
+        statusPrefix: "连接成功：" + settings.owner + "/" + settings.repo +
+          " 是 private，分支 " + settings.branch + " 可用。"
+      });
     }).catch(function (err) {
       setSyncStatus("连接失败：" + (err.message || "请检查仓库和令牌权限"), "error");
     });
+  });
+  $("pullSyncBtn").addEventListener("click", function () {
+    var settings = settingsFromForm(true);
+    saveSyncSettings(settings);
+    refreshSyncSettingsUI();
+    pullRecordsFromPrivateRepository({ settings: settings, force: true });
   });
   $("syncPendingBtn").addEventListener("click", function () {
     var settings = settingsFromForm(true);
