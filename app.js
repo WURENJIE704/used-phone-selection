@@ -545,6 +545,106 @@
       });
     });
   }
+
+  function contentsApiPath(settings, path) {
+    return repoApiPath(settings) + "/contents/" + path.split("/").map(encodeURIComponent).join("/");
+  }
+  function isSafeScreenshotPath(path) {
+    return /^records\/screenshots\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(String(path || ""));
+  }
+  function recordInboxPath(record) {
+    var path = String((record && record.syncPath) || "");
+    if (/^records\/inbox\/[A-Za-z0-9._-]+\.json$/i.test(path)) return path;
+    return "records/inbox/" + safeRecordFileId(record && record.id) + ".json";
+  }
+  function recordDeletedPath(recordId) {
+    return "records/deleted/" + safeRecordFileId(recordId) + ".json";
+  }
+  function deleteGitHubFile(settings, path, message, allowRetry) {
+    var apiPath = contentsApiPath(settings, path);
+    return githubRequest(settings, apiPath + "?ref=" + encodeURIComponent(settings.branch)).then(function (existing) {
+      if (existing.status === 404) return { path: path, alreadyDeleted: true };
+      if (!existing.ok) throw new Error(githubErrorMessage(existing.status, existing.data));
+      if (!existing.data || existing.data.type !== "file" || !existing.data.sha) {
+        throw new Error("私有仓库路径 " + path + " 不是文件，无法同步删除");
+      }
+      return githubRequest(settings, apiPath, {
+        method: "DELETE",
+        body: { message: message, sha: existing.data.sha, branch: settings.branch }
+      }).then(function (result) {
+        if (result.ok || result.status === 404) return { path: path, alreadyDeleted: result.status === 404 };
+        if (allowRetry && (result.status === 409 || result.status === 422)) {
+          return deleteGitHubFile(settings, path, message, false);
+        }
+        throw new Error(githubErrorMessage(result.status, result.data));
+      });
+    });
+  }
+  function writeDeletedMarker(settings, recordId) {
+    var payload = {
+      recordId: String(recordId),
+      deletedAt: new Date().toISOString(),
+      source: "github-pages"
+    };
+    return putGitHubFile(
+      settings,
+      recordDeletedPath(recordId),
+      utf8ToBase64(JSON.stringify(payload, null, 2) + "\n"),
+      "Mark used phone record deleted " + safeRecordFileId(recordId),
+      true
+    );
+  }
+  function fetchDeletedRecordIds(settings) {
+    var apiPath = contentsApiPath(settings, "records/deleted") +
+      "?ref=" + encodeURIComponent(settings.branch);
+    return githubRequest(settings, apiPath).then(function (result) {
+      if (result.status === 404) return { ids: {}, failed: 0 };
+      if (!result.ok) throw new Error(githubErrorMessage(result.status, result.data));
+      if (!Array.isArray(result.data)) throw new Error("私有仓库 records/deleted 不是目录，请检查仓库结构");
+      var ids = {};
+      var failed = 0;
+      var chain = Promise.resolve();
+      result.data.filter(function (item) {
+        return item && item.type === "file" && /\.json$/i.test(item.name || item.path || "");
+      }).forEach(function (file) {
+        chain = chain.then(function () {
+          var path = file.path || ("records/deleted/" + file.name);
+          return githubRequest(settings, contentsApiPath(settings, path) +
+            "?ref=" + encodeURIComponent(settings.branch)).then(function (fileResult) {
+            if (!fileResult.ok) throw new Error(githubErrorMessage(fileResult.status, fileResult.data));
+            if (!fileResult.data || fileResult.data.type !== "file" || !fileResult.data.content) {
+              throw new Error("删除标记内容为空");
+            }
+            var payload = JSON.parse(base64ToUtf8(fileResult.data.content));
+            var id = String((payload && payload.recordId) || "").trim();
+            if (!id) {
+              id = String(file.name || path.split("/").pop() || "").replace(/\.json$/i, "");
+            }
+            if (id) ids[id] = true;
+          }).catch(function () { failed++; });
+        });
+      });
+      return chain.then(function () { return { ids: ids, failed: failed }; });
+    });
+  }
+  function deleteRecordFromPrivateRepository(settings, record) {
+    var screenshotPaths = Array.isArray(record.screenshotPaths)
+      ? record.screenshotPaths.filter(isSafeScreenshotPath) : [];
+    var chain = Promise.resolve();
+    screenshotPaths.forEach(function (path) {
+      chain = chain.then(function () {
+        return deleteGitHubFile(settings, path,
+          "Delete screenshot for used phone record " + safeRecordFileId(record.id), true);
+      });
+    });
+    return chain.then(function () {
+      return deleteGitHubFile(settings, recordInboxPath(record),
+        "Delete used phone record " + safeRecordFileId(record.id), true);
+    }).then(function () {
+      return writeDeletedMarker(settings, record.id);
+    });
+  }
+
   function uploadRecordScreenshots(settings, record) {
     if (!record.screenshotUploadRequested) return Promise.resolve(record);
     if (record.screenshotPaths && record.screenshotPaths.length) return Promise.resolve(record);
@@ -630,6 +730,13 @@
     }
     setSyncStatus("正在同步 " + pending.length + " 条记录到私有仓库…");
     return checkPrivateRepository(settings).then(function () {
+      return fetchDeletedRecordIds(settings);
+    }).then(function (deleted) {
+      var before = loadRecords();
+      var kept = before.filter(function (r) { return !deleted.ids[r.id]; });
+      var removedDeleted = before.length - kept.length;
+      if (removedDeleted) saveRecords(kept);
+      pending = pending.filter(function (r) { return !deleted.ids[r.id]; });
       var success = 0;
       var failed = 0;
       var chain = Promise.resolve();
@@ -641,10 +748,11 @@
         });
       });
       return chain.then(function () {
+        var deletedNote = removedDeleted ? "，已按删除标记移除 " + removedDeleted + " 条" : "";
         if (failed) {
-          setSyncStatus("同步完成：成功 " + success + " 条，失败 " + failed + " 条。失败记录已保留在本地，可修正后重试。", "error");
+          setSyncStatus("同步完成：成功 " + success + " 条，失败 " + failed + " 条" + deletedNote + "。失败记录已保留在本地，可修正后重试。", "error");
         } else {
-          setSyncStatus("同步完成：成功 " + success + " 条。助手会定时读取私有仓库并导入空间。", "ok");
+          setSyncStatus("同步完成：成功 " + success + " 条" + deletedNote + "。助手会定时读取私有仓库并导入空间。", "ok");
         }
         renderRecords();
       });
@@ -683,15 +791,26 @@
     record.syncPath = path;
     return record;
   }
-  function mergeRemoteRecords(remoteRecords) {
+  function mergeRemoteRecords(remoteRecords, deletedIds) {
+    deletedIds = deletedIds || {};
     var records = loadRecords();
+    var removedLocalDeleted = 0;
+    records = records.filter(function (record) {
+      if (record && deletedIds[record.id]) { removedLocalDeleted++; return false; }
+      return true;
+    });
     var indexById = {};
     records.forEach(function (record, index) {
       if (record && record.id) indexById[record.id] = index;
     });
-    var summary = { added: 0, updated: 0, skipped: 0, keptLocalPending: 0 };
+    var summary = { added: 0, updated: 0, skipped: 0, keptLocalPending: 0, removedLocalDeleted: removedLocalDeleted, skippedDeleted: 0 };
     remoteRecords.forEach(function (remote) {
       if (!remote || !remote.id) {
+        summary.skipped++;
+        return;
+      }
+      if (deletedIds[remote.id]) {
+        summary.skippedDeleted++;
         summary.skipped++;
         return;
       }
@@ -751,15 +870,23 @@
 
     var check = options.alreadyCheckedPrivate
       ? Promise.resolve() : checkPrivateRepository(settings);
+    var deletedInfo = { ids: {}, failed: 0 };
     return check.then(function () {
+      return fetchDeletedRecordIds(settings);
+    }).then(function (deleted) {
+      deletedInfo = deleted;
       var apiPath = repoApiPath(settings) + "/contents/records/inbox" +
         "?ref=" + encodeURIComponent(settings.branch);
       return githubRequest(settings, apiPath);
     }).then(function (result) {
       if (result.status === 404) {
+        var emptySummary = mergeRemoteRecords([], deletedInfo.ids);
         setSyncStatus((options.statusPrefix ? options.statusPrefix + " " : "") +
-          "私有仓库里还没有 records/inbox/ 目录，暂时没有可拉取的记录。先在任一设备保存一条记录并同步。", "warn");
-        return { ok: true, added: 0, updated: 0, skipped: 0, failed: 0, missingDirectory: true };
+          "私有仓库里还没有 records/inbox/ 目录，暂时没有可拉取的记录" +
+          (emptySummary.removedLocalDeleted ? "；已按删除标记移除本地 " + emptySummary.removedLocalDeleted + " 条" : "") +
+          "。先在任一设备保存一条记录并同步。", "warn");
+        return { ok: true, added: 0, updated: 0, skipped: 0, failed: deletedInfo.failed,
+          removedLocalDeleted: emptySummary.removedLocalDeleted, skippedDeleted: 0, missingDirectory: true };
       }
       if (!result.ok) throw new Error(githubErrorMessage(result.status, result.data));
       if (!Array.isArray(result.data)) {
@@ -769,9 +896,12 @@
         return item && item.type === "file" && /\.json$/i.test(item.name || item.path || "");
       });
       if (!files.length) {
+        var noFileSummary = mergeRemoteRecords([], deletedInfo.ids);
         setSyncStatus((options.statusPrefix ? options.statusPrefix + " " : "") +
-          "私有仓库 records/inbox/ 里还没有记录文件。", "warn");
-        return { ok: true, added: 0, updated: 0, skipped: 0, failed: 0 };
+          "私有仓库 records/inbox/ 里还没有记录文件" +
+          (noFileSummary.removedLocalDeleted ? "；已按删除标记移除本地 " + noFileSummary.removedLocalDeleted + " 条" : "") + "。", "warn");
+        return { ok: true, added: 0, updated: 0, skipped: 0, failed: deletedInfo.failed,
+          removedLocalDeleted: noFileSummary.removedLocalDeleted, skippedDeleted: 0 };
       }
       var remoteRecords = [];
       var failed = 0;
@@ -797,20 +927,26 @@
         });
       });
       return chain.then(function () {
-        var summary = mergeRemoteRecords(remoteRecords);
+        var summary = mergeRemoteRecords(remoteRecords, deletedInfo.ids);
         summary.ok = true;
-        summary.failed = failed;
+        summary.failed = failed + deletedInfo.failed;
         var message = (options.statusPrefix ? options.statusPrefix + " " : "") +
           "从私有仓库同步完成：新增 " + summary.added + " 条，更新 " + summary.updated +
           " 条，跳过 " + summary.skipped + " 条";
         if (summary.keptLocalPending) {
           message += "，保留本地未同步 " + summary.keptLocalPending + " 条";
         }
-        if (failed) {
-          message += "，有 " + failed + " 个文件读取失败或 JSON 损坏，已跳过";
+        if (summary.removedLocalDeleted) {
+          message += "，按删除标记移除本地 " + summary.removedLocalDeleted + " 条";
+        }
+        if (summary.skippedDeleted) {
+          message += "，跳过已删除记录 " + summary.skippedDeleted + " 条";
+        }
+        if (summary.failed) {
+          message += "，有 " + summary.failed + " 个文件读取失败或 JSON 损坏，已跳过";
         }
         message += "。";
-        setSyncStatus(message, failed ? "warn" : "ok");
+        setSyncStatus(message, summary.failed ? "warn" : "ok");
         if (!options.quietToast) toast("已从私有仓库同步记录");
         return summary;
       });
@@ -926,6 +1062,44 @@
     recalc();
   });
 
+
+  var deleteInProgress = false;
+  function removeLocalRecord(recordId) {
+    saveRecords(loadRecords().filter(function (r) { return r.id !== recordId; }));
+    renderRecords();
+  }
+  function deleteRecord(record, button) {
+    if (deleteInProgress) return;
+    var settings = loadSyncSettings();
+    var isSynced = record.syncStatus === "synced" || !!record.syncPath;
+    if (!settings.token || !isSynced) {
+      var reason = !settings.token ? "未配置令牌" : "这条记录尚未同步到私有仓库";
+      if (!confirm("确定删除这条本地记录？\n" + reason + "，本次只删除当前设备本地记录，私有仓库记录未删；如果仓库里已有这条，下次同步可能重新出现。")) return;
+      removeLocalRecord(record.id);
+      setSyncStatus("已删除本地记录；私有仓库记录未删（" + reason + "）。", "warn");
+      toast("已删除本地记录；仓库记录未删");
+      return;
+    }
+    if (!confirm("确定删除这条记录？\n将同时删除私有仓库记录，其他设备同步后也会消失，确定吗？")) return;
+    deleteInProgress = true;
+    if (button) button.disabled = true;
+    setSyncStatus("正在同步删除私有仓库记录…");
+    checkPrivateRepository(settings).then(function () {
+      return deleteRecordFromPrivateRepository(settings, record);
+    }).then(function () {
+      deleteInProgress = false;
+      removeLocalRecord(record.id);
+      setSyncStatus("已同步删除：本地和私有仓库记录都已删除，其他设备同步后也会消失。", "ok");
+      toast("已同步删除记录");
+    }).catch(function (err) {
+      deleteInProgress = false;
+      var message = err && err.message ? err.message : "同步删除失败，请稍后重试";
+      setSyncStatus("同步删除失败：" + message + "。本地记录已保留，可修正后重试。", "error");
+      toast("同步删除失败，本地记录已保留");
+      renderRecords();
+    });
+  }
+
   function renderRecords() {
     var records = loadRecords();
     $("recordCount").textContent = records.length;
@@ -955,10 +1129,8 @@
     }).join("") : '<div class="empty">当前设备还没有记录。配置令牌后点「从私有仓库同步」拉取其他设备已保存的记录，或去「挑机计算」填一台候选机保存。</div>';
     document.querySelectorAll(".delete-record").forEach(function (btn) {
       btn.addEventListener("click", function () {
-        if (!confirm("确定删除这条本地记录？私有仓库里已同步的文件不会自动删除。")) return;
-        saveRecords(loadRecords().filter(function (r) { return r.id !== btn.dataset.id; }));
-        renderRecords();
-        toast("已删除本地记录；私有仓库文件未自动删除");
+        var record = loadRecords().filter(function (r) { return r.id === btn.dataset.id; })[0];
+        if (record) deleteRecord(record, btn);
       });
     });
   }
@@ -1044,12 +1216,125 @@
     };
     reader.readAsText(file);
   });
+  function collectPrivateRecordsForDelete(settings) {
+    var apiPath = contentsApiPath(settings, "records/inbox") +
+      "?ref=" + encodeURIComponent(settings.branch);
+    return githubRequest(settings, apiPath).then(function (result) {
+      if (result.status === 404) return [];
+      if (!result.ok) throw new Error(githubErrorMessage(result.status, result.data));
+      if (!Array.isArray(result.data)) throw new Error("私有仓库 records/inbox 不是目录，请检查仓库结构");
+      var records = [];
+      var chain = Promise.resolve();
+      result.data.filter(function (item) {
+        return item && item.type === "file" && /\.json$/i.test(item.name || item.path || "");
+      }).forEach(function (file) {
+        chain = chain.then(function () {
+          var path = file.path || ("records/inbox/" + file.name);
+          var fallbackId = String(file.name || path.split("/").pop() || "").replace(/\.json$/i, "");
+          return githubRequest(settings, contentsApiPath(settings, path) +
+            "?ref=" + encodeURIComponent(settings.branch)).then(function (fileResult) {
+            if (!fileResult.ok) throw new Error(githubErrorMessage(fileResult.status, fileResult.data));
+            var payload = JSON.parse(base64ToUtf8(fileResult.data.content));
+            var record = normalizeRemoteRecord(payload, path);
+            if (!record) throw new Error("记录缺少 recordId");
+            records.push(record);
+          }).catch(function () {
+            if (fallbackId) {
+              records.push({ id: fallbackId, syncPath: path, screenshotPaths: [], syncStatus: "synced" });
+            }
+          });
+        });
+      });
+      return chain.then(function () { return records; });
+    });
+  }
+  var clearInProgress = false;
+  function clearRecordsWithSyncDelete(settings) {
+    if (clearInProgress) return;
+    clearInProgress = true;
+    var button = $("clearRecordsBtn");
+    if (button) button.disabled = true;
+    setSyncStatus("正在同步删除私有仓库全部记录…");
+    checkPrivateRepository(settings).then(function () {
+      return collectPrivateRecordsForDelete(settings);
+    }).then(function (remoteRecords) {
+      var byId = {};
+      remoteRecords.forEach(function (record) { byId[record.id] = record; });
+      loadRecords().forEach(function (record) {
+        if (record.syncStatus === "synced" || record.syncPath) {
+          if (byId[record.id]) {
+            var mergedShots = {};
+            (byId[record.id].screenshotPaths || []).concat(record.screenshotPaths || []).forEach(function (path) {
+              mergedShots[path] = true;
+            });
+            byId[record.id].screenshotPaths = Object.keys(mergedShots);
+          } else {
+            byId[record.id] = record;
+          }
+        }
+      });
+      var targets = Object.keys(byId).map(function (id) { return byId[id]; });
+      var success = 0;
+      var failedIds = {};
+      var chain = Promise.resolve();
+      targets.forEach(function (record) {
+        chain = chain.then(function () {
+          return deleteRecordFromPrivateRepository(settings, record).then(function () {
+            success++;
+          }).catch(function () {
+            failedIds[record.id] = true;
+          });
+        });
+      });
+      return chain.then(function () {
+        var retained = loadRecords().filter(function (record) { return failedIds[record.id]; });
+        saveRecords(retained);
+        renderRecords();
+        var failed = Object.keys(failedIds).length;
+        if (failed) {
+          setSyncStatus("同步清空完成：仓库删除成功 " + success + " 条，失败 " + failed +
+            " 条。失败的本地记录已保留，可修正后重试；其他设备同步后已删除记录会消失。", "error");
+          toast("同步清空部分失败，未删记录已保留");
+        } else {
+          setSyncStatus("已清空本地并同步删除仓库记录 " + success +
+            " 条，其他设备同步后也会消失。", "ok");
+          toast("已清空并同步删除仓库记录");
+        }
+      });
+    }).catch(function (err) {
+      var message = err && err.message ? err.message : "同步清空失败，请稍后重试";
+      setSyncStatus("同步清空失败：" + message + "。本地记录已保留，可修正后重试。", "error");
+      toast("同步清空失败，本地记录已保留");
+      renderRecords();
+    }).then(function () {
+      clearInProgress = false;
+      if (button) button.disabled = false;
+    });
+  }
   $("clearRecordsBtn").addEventListener("click", function () {
-    if (!loadRecords().length) { toast("本地已经没有记录了"); return; }
-    if (!confirm("确定清空全部本地记录？私有仓库文件不会自动删除。清空前建议先导出同步 JSON。")) return;
+    var settings = loadSyncSettings();
+    var localCount = loadRecords().length;
+    if (!localCount && !settings.token) { toast("本地已经没有记录了"); return; }
+    if (!settings.token) {
+      if (!confirm("确定清空全部本地记录？\n未配置令牌，本次只清空当前设备，私有仓库记录未删。清空前建议先导出同步 JSON。")) return;
+      saveRecords([]);
+      renderRecords();
+      setSyncStatus("本地记录已清空；私有仓库记录未删（未配置令牌）。", "warn");
+      toast("本地记录已清空；仓库记录未删");
+      return;
+    }
+    var syncDelete = confirm("已配置令牌。\n确定清空本地并同步删除私有仓库全部记录吗？其他设备同步后也会消失。\n点「确定」继续同步删除；点「取消」可选择仅清空本地。");
+    if (syncDelete) {
+      if (!confirm("再次确认：这会逐条删除私有仓库 records/inbox/ 记录和对应截图，并写入删除标记。确定继续吗？")) return;
+      clearRecordsWithSyncDelete(settings);
+      return;
+    }
+    if (!localCount) { toast("本地已经没有记录了；私有仓库记录未删"); return; }
+    if (!confirm("确定仅清空全部本地记录？\n私有仓库记录不会删除，下次从私有仓库同步时可能重新出现。")) return;
     saveRecords([]);
     renderRecords();
-    toast("本地记录已清空；私有仓库文件未自动删除");
+    setSyncStatus("本地记录已清空；私有仓库记录未删，下次同步可能重新出现。", "warn");
+    toast("仅清空本地；仓库记录未删");
   });
 
   $("saveSyncSettingsBtn").addEventListener("click", function () {
