@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>二手机选机工具</title>
-<meta name="description" content="拍机堂选机记录、异常词分级、价格利润计算。记录保存在本机浏览器，可导出同步到 Muse 空间。">
+<meta name="description" content="拍机堂选机记录、异常词分级、价格利润计算。配置专用令牌后，记录写入私有 GitHub 数据仓库，再由助手定时导入 Muse 空间。">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -12,7 +12,7 @@
   <div class="wrap topbar-inner">
     <div>
       <h1>二手机选机工具</h1>
-      <p class="subtitle">机型清单 · 异常词分级 · 价格判断 · 本地记录</p>
+      <p class="subtitle">机型清单 · 异常词分级 · 价格判断 · 私有仓库同步</p>
     </div>
     <nav class="tabs" aria-label="页面导航">
       <button class="tab active" data-tab="models">机型</button>
@@ -25,8 +25,7 @@
 
 <main class="wrap">
   <section class="notice">
-    <strong>先说清：</strong>这个网站是静态页，记录只保存在你当前浏览器里，不会自动同步到 Muse 空间。
-    要同步时，在「记录」页导出同步 JSON 或复制同步文本，发给助手导入空间。不要把账号、令牌写进这个网站的代码里。
+    <strong>同步方式：</strong>记录会先保存在当前浏览器。配置专用令牌后，保存时还会写入你的私有 GitHub 数据仓库，助手再定时读取并去重导入 Muse 空间；这不是保存后立刻写入空间。令牌只保存在当前浏览器，不要写进公开网站代码，也不要发到聊天里。未配置令牌时，仍可导出同步 JSON 作为备用。
   </section>
 
   <!-- 机型清单 -->
@@ -86,10 +85,14 @@
         </div>
 
         <fieldset>
-          <legend>截图预览（只在本机预览，不上传、不保存原图）</legend>
+          <legend>截图预览与可选上传识图</legend>
           <input id="shotInput" type="file" accept="image/*" multiple>
           <div id="shotPreview" class="shot-preview"></div>
-          <p class="hint">对照截图，在下面手动勾选异常项。这个静态站没有识图功能，不会假装自动识别。</p>
+          <label class="check-item screenshot-upload-option">
+            <input type="checkbox" id="uploadScreenshots">
+            <span>把截图上传到私有仓库，等助手定时识图</span>
+          </label>
+          <p class="hint" id="screenshotHint">静态网站本身没有 AI 识图后端，不会即时识别。已配置私有仓库令牌并勾选上传时，截图原图只会写入私有仓库，助手定时识别机型参数、价格和异常项；未配置令牌时截图只在本机预览、不上传。最多8张，单张不超过5MB，总大小不超过15MB。对照截图手动勾选异常项仍保留。</p>
         </fieldset>
 
         <fieldset>
@@ -124,7 +127,7 @@
         </fieldset>
 
         <div class="btn-row">
-          <button type="button" id="saveRecordBtn" class="primary">保存到本地记录</button>
+          <button type="button" id="saveRecordBtn" class="primary">保存记录</button>
           <button type="button" id="resetFormBtn">清空表单</button>
         </div>
       </form>
@@ -149,6 +152,25 @@
 
   <!-- 记录 -->
   <section id="tab-records" class="panel">
+    <div class="card sync-card">
+      <h2>同步设置</h2>
+      <p class="hint">公开网站只放代码；选机记录写入私有数据仓库。令牌只保存在当前浏览器 localStorage，页面不会回显完整令牌。换设备时需要重新填写。</p>
+      <div class="form-row sync-row">
+        <label>私有仓库 owner<input id="syncOwner" value="WURENJIE704" autocomplete="off"></label>
+        <label>私有仓库 repo<input id="syncRepo" value="used-phone-selection-data" autocomplete="off"></label>
+        <label>分支<input id="syncBranch" value="main" autocomplete="off"></label>
+      </div>
+      <label class="sync-token-label">Fine-grained GitHub 令牌
+        <input id="syncToken" type="password" autocomplete="new-password" placeholder="只填在这里，不要发到聊天里">
+      </label>
+      <p id="syncSettingsStatus" class="sync-status" aria-live="polite">未配置令牌：记录只保存在当前浏览器。</p>
+      <div class="btn-row">
+        <button type="button" id="saveSyncSettingsBtn" class="primary">保存设置</button>
+        <button type="button" id="testSyncBtn">测试连接</button>
+        <button type="button" id="syncPendingBtn">立即同步待同步记录</button>
+        <button type="button" id="clearTokenBtn" class="danger">清除令牌</button>
+      </div>
+    </div>
     <div class="toolbar wrap-toolbar">
       <input id="recordSearch" type="search" placeholder="搜记录：型号、异常、结论">
       <div class="btn-row">
@@ -158,13 +180,13 @@
         <button id="clearRecordsBtn" class="danger">清空本地记录</button>
       </div>
     </div>
-    <p class="hint">记录保存在当前浏览器 localStorage。换手机/换浏览器不会自动带过去；同步回 Muse 空间时，把导出的 JSON 文件或复制的同步文本发给助手。</p>
+    <p class="hint">记录先保存在当前浏览器；配置令牌后自动写入私有仓库 records/inbox/，助手定时去重导入 Muse 空间。删除本地记录不会自动删除私有仓库文件。导出 JSON 仍可作为备用，导出内容不包含令牌。</p>
     <div id="recordList" class="record-list"></div>
   </section>
 </main>
 
 <footer class="wrap footer">
-  <p>静态站 · 无外部 CDN · 无图片外链 · 不收集账号信息。平台词条和规则可能随 App 版本变化，最终以拍机堂详情页和平台规则为准。</p>
+  <p>静态站 · 无外部 CDN · 无图片外链 · 令牌只存当前浏览器。平台词条和规则可能随 App 版本变化，最终以拍机堂详情页和平台规则为准。</p>
 </footer>
 
 <div id="toast" class="toast" role="status"></div>
